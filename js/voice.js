@@ -1,5 +1,6 @@
 import { PartyMusic } from "./party-music.js";
 import { supabase } from "./supabase.js";
+import { ICE_SERVERS } from "./ice-config.js";
 import { GIFTS, playGift, playTextEffect, showBanner, stopEffects } from "./effects.js";
 
 const $ = id => document.getElementById(id);
@@ -239,7 +240,7 @@ async function joinRoom(room) {
 
   // Vào phòng trước, chỉ xin quyền micro khi người dùng chủ động nhấn nút.
   // Điều này tránh việc hộp thoại cấp quyền của trình duyệt làm treo luồng tham gia.
-  roomChannel = supabase.channel(`voice-room-${room.id}`, { config: { presence: { key: currentUser.id }, broadcast: { self: false } } });
+  roomChannel = supabase.channel(`voice-room-${room.id}`, { config: { private: true, presence: { key: currentUser.id }, broadcast: { self: false } } });
   roomChannel.on("presence", { event: "sync" }, handlePresenceSync);
   roomChannel.on("broadcast", { event: "signal" }, ({ payload }) => handleSignal(payload));
   roomChannel.on("broadcast", { event: "gift" }, ({ payload }) => handleGift(payload));
@@ -305,7 +306,7 @@ async function createPeer(peerId, initiator) {
   if (peers.has(peerId)) return peers.get(peerId);
   if (!activeRoom || !roomChannel) return null;
 
-  const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   peers.set(peerId, pc);
   // Luôn thương lượng một kênh audio hai chiều. Người dùng có thể bật micro sau khi đã vào phòng.
   const audioTransceiver = pc.addTransceiver("audio", { direction: "sendrecv" });

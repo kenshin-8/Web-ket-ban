@@ -85,7 +85,53 @@ if (wrap && canvas) {
     const texture = new THREE.CanvasTexture(mapCanvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = 4;
-    return texture;
+
+    // Ánh đèn thành phố: chấm sáng ấm nằm gọn trong từng lục địa (dùng làm emissiveMap).
+    const lightCanvas = document.createElement('canvas');
+    lightCanvas.width = 1024;
+    lightCanvas.height = 512;
+    const lctx = lightCanvas.getContext('2d');
+    lctx.fillStyle = '#000';
+    lctx.fillRect(0, 0, 1024, 512);
+    continents.forEach(([cx, cy, rx, ry]) => {
+      for (let i = 0; i < 70; i++) {
+        const a = random() * Math.PI * 2, d = Math.sqrt(random()) * .66;
+        const x = (cx + Math.cos(a) * rx * d) / 2, y = (cy + Math.sin(a) * ry * d) / 2;
+        const glow = lctx.createRadialGradient(x, y, 0, x, y, 3.2);
+        glow.addColorStop(0, 'rgba(255,230,160,1)');
+        glow.addColorStop(1, 'rgba(255,170,80,0)');
+        lctx.fillStyle = glow;
+        lctx.beginPath();
+        lctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        lctx.fill();
+      }
+    });
+    const lights = new THREE.CanvasTexture(lightCanvas);
+    lights.colorSpace = THREE.SRGBColorSpace;
+
+    // Lớp mây mềm trôi riêng quanh tinh cầu.
+    const cloudCanvas = document.createElement('canvas');
+    cloudCanvas.width = 1024;
+    cloudCanvas.height = 512;
+    const cctx = cloudCanvas.getContext('2d');
+    for (let i = 0; i < 260; i++) {
+      const x = random() * 1024, y = 40 + random() * 432, r = 14 + random() * 46;
+      const puff = cctx.createRadialGradient(x, y, 0, x, y, r);
+      puff.addColorStop(0, `rgba(225,248,255,${.1 + random() * .26})`);
+      puff.addColorStop(1, 'rgba(225,248,255,0)');
+      cctx.fillStyle = puff;
+      cctx.save();
+      cctx.translate(x, y);
+      cctx.scale(1.9, .55);
+      cctx.translate(-x, -y);
+      cctx.beginPath();
+      cctx.arc(x, y, r, 0, Math.PI * 2);
+      cctx.fill();
+      cctx.restore();
+    }
+    const clouds = new THREE.CanvasTexture(cloudCanvas);
+    clouds.colorSpace = THREE.SRGBColorSpace;
+    return { surface: texture, lights, clouds };
   }
 
   try {
@@ -93,8 +139,8 @@ if (wrap && canvas) {
     try {
       THREE = await import('https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js');
     } catch (primaryError) {
-      console.warn('jsDelivr không tải được Three.js, thử CDN dự phòng:', primaryError);
-      THREE = await import('https://unpkg.com/three@0.180.0/build/three.module.js');
+      // Không dùng CDN dự phòng ngoài jsDelivr (giữ CSP chặt); lỗi được xử lý bởi nhánh Canvas bên dưới.
+      throw primaryError;
     }
     if (!('WebGLRenderingContext' in window)) throw new Error('WebGL không được hỗ trợ');
 
@@ -108,10 +154,14 @@ if (wrap && canvas) {
 
     const planet = new THREE.Group();
     scene.add(planet);
-    const surfaceTexture = makePlanetTexture(THREE);
+    const maps = makePlanetTexture(THREE);
+    const surfaceTexture = maps.surface;
     const globe = new THREE.Mesh(
       new THREE.SphereGeometry(1.32, 96, 72),
-      new THREE.MeshStandardMaterial({ map: surfaceTexture, roughness: .78, metalness: .08 })
+      new THREE.MeshStandardMaterial({
+        map: surfaceTexture, roughness: .78, metalness: .08,
+        emissiveMap: maps.lights, emissive: new THREE.Color(0xffc977), emissiveIntensity: 1.15
+      })
     );
     planet.add(globe);
 
@@ -122,14 +172,19 @@ if (wrap && canvas) {
     planet.add(wire);
 
     const cloud = new THREE.Mesh(
-      new THREE.SphereGeometry(1.355, 64, 48),
-      new THREE.MeshBasicMaterial({ color: 0x9ceeff, transparent: true, opacity: .075, wireframe: true })
+      new THREE.SphereGeometry(1.35, 64, 48),
+      new THREE.MeshLambertMaterial({ map: maps.clouds, transparent: true, opacity: .62, depthWrite: false })
     );
     planet.add(cloud);
 
     const atmosphere = new THREE.Mesh(
-      new THREE.SphereGeometry(1.405, 64, 48),
-      new THREE.MeshBasicMaterial({ color: 0x39aaff, transparent: true, opacity: .13, side: THREE.BackSide })
+      new THREE.SphereGeometry(1.5, 64, 48),
+      new THREE.ShaderMaterial({
+        uniforms: { glow: { value: new THREE.Color(0x4cc9ff) } },
+        vertexShader: 'varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform vec3 glow; varying vec3 vN; void main(){ float i = pow(max(0.0, 0.74 - dot(vN, vec3(0.0, 0.0, 1.0))), 2.4); gl_FragColor = vec4(glow * i * 0.5, 1.0); }',
+        transparent: true, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false
+      })
     );
     planet.add(atmosphere);
 
@@ -141,17 +196,9 @@ if (wrap && canvas) {
     violetLight.position.set(3, -1, -2);
     scene.add(violetLight);
 
+    // Quỹ đạo của các hành tinh thành viên được planet-3d.js vẽ bằng SVG, bám đúng camera này.
     const orbitGroup = new THREE.Group();
     scene.add(orbitGroup);
-    [0, 1, 2].forEach((i) => {
-      const orbit = new THREE.Mesh(
-        new THREE.TorusGeometry(1.72 + i * .13, .006, 8, 180),
-        new THREE.MeshBasicMaterial({ color: i === 1 ? 0x55dfff : 0x9c69ff, transparent: true, opacity: .38 - i * .06 })
-      );
-      orbit.rotation.x = Math.PI / 2.65 + i * .19;
-      orbit.rotation.y = i * .58;
-      orbitGroup.add(orbit);
-    });
 
     const starGeometry = new THREE.BufferGeometry();
     const starPositions = new Float32Array(520 * 3);
@@ -191,7 +238,7 @@ if (wrap && canvas) {
         if (autoRotate && !pointer) rotationY += delta * .075;
         planet.rotation.y = rotationY;
         planet.rotation.x = rotationX + (autoRotate ? Math.sin(clock.elapsedTime * .12) * .035 : 0);
-        cloud.rotation.y += delta * .009;
+        cloud.rotation.y += delta * .022;
         orbitGroup.rotation.z += delta * .025;
         stars.rotation.y -= delta * .006;
       }
@@ -214,7 +261,7 @@ if (wrap && canvas) {
     let targetZoom = 1;
     let autoRotate = !reducedMotion;
     const syncLegacyLayer = () => wrap.dispatchEvent(new CustomEvent('connect:planet-transform', {
-      detail: { rotationX, rotationY, zoom: targetZoom }
+      detail: { rotationX, rotationY, zoom: targetZoom, camZ: camera.position.z }
     }));
     canvas.addEventListener('pointerdown', event => {
       pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -257,6 +304,11 @@ if (wrap && canvas) {
     wrap.addEventListener('connect:planet-auto-rotate', event => {
       autoRotate = Boolean(event.detail?.enabled);
     });
+    wrap.addEventListener('connect:planet-nudge', event => {
+      rotationY += Number(event.detail?.dRotY) || 0;
+      rotationX = Math.max(-1.05, Math.min(1.05, rotationX + (Number(event.detail?.dRotX) || 0)));
+      syncLegacyLayer();
+    });
     render();
     const onVisibility = () => {
       if (document.hidden) { cancelAnimationFrame(frame); frame = 0; }
@@ -270,6 +322,8 @@ if (wrap && canvas) {
       document.removeEventListener('visibilitychange', onVisibility);
       renderer?.dispose();
       surfaceTexture.dispose();
+      maps.lights.dispose();
+      maps.clouds.dispose();
       starGeometry.dispose();
     }, { once: true });
   } catch (error) {

@@ -1,5 +1,5 @@
 import { supabase } from "./supabase.js";
-import { openBlockedDialog } from "./safety.js";
+import { openBlockedDialog, reportContent } from "./safety.js";
 import { createAvatarSvg, createAvatarForProfile } from "./avatar-data.js";
 
 const $ = (id) => document.getElementById(id);
@@ -155,9 +155,11 @@ async function sendRequest(profile, previous = null, button = null) {
     }
     const { error } = await supabase.from("friend_requests").insert({ requester_id: currentUser.id, recipient_id: profile.id, status: "pending" });
     if (error) throw error;
-    searchStatus.textContent = `Đã gửi lời mời kết bạn đến ${safeText(profile.display_name)}.`;
     await loadNetwork();
+    // Render lại trạng thái quan hệ trước, sau đó giữ thông báo thành công
+    // thay vì để runSearch ghi đè ngay lập tức.
     await runSearch(searchInput.value);
+    searchStatus.textContent = `Đã gửi lời mời kết bạn đến ${safeText(profile.display_name)}.`;
   } catch (error) {
     console.error("Send friend request:", error);
     searchStatus.textContent = error.code === "23505" ? "Hai bạn đã có lời mời hoặc đã là bạn bè." : `Không gửi được lời mời: ${error.message || "Lỗi kết nối"}`;
@@ -243,7 +245,21 @@ function renderMessage(message) {
   const date = new Date(message.created_at);
   time.dateTime = date.toISOString();
   time.textContent = date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-  item.append(body, time); dmMessages.append(item);
+  item.append(body, time);
+  if (message.sender_id === currentUser.id) {
+    const receipt = document.createElement("small");
+    receipt.className = "dm-read-receipt";
+    receipt.dataset.receiptFor = message.id;
+    receipt.textContent = message.read_at ? "Đã xem" : "Đã gửi";
+    item.append(receipt);
+  } else {
+    const report = document.createElement("button");
+    report.type = "button"; report.className = "dm-report-btn"; report.textContent = "Báo cáo";
+    report.setAttribute("aria-label", "Báo cáo tin nhắn này");
+    report.addEventListener("click", () => reportContent("direct_message", message.id, "Báo cáo tin nhắn này"));
+    item.append(report);
+  }
+  dmMessages.append(item);
   dmMessages.scrollTop = dmMessages.scrollHeight;
 }
 
@@ -265,7 +281,7 @@ async function openConversation(profile) {
     messageChannel = null;
   }
   const { data, error } = await supabase.from("direct_messages")
-    .select("id, sender_id, recipient_id, body, created_at")
+    .select("id, sender_id, recipient_id, body, created_at, read_at")
     .or(`and(sender_id.eq.${currentUser.id},recipient_id.eq.${profile.id}),and(sender_id.eq.${profile.id},recipient_id.eq.${currentUser.id})`)
     .order("created_at", { ascending: true })
     .limit(100);
@@ -274,6 +290,19 @@ async function openConversation(profile) {
     console.error("Load direct messages:", error);
     return;
   }
+  // Ignore stale fetches before changing receipt state for a conversation that is no longer open.
+  if (activeFriend?.id !== profile.id) return;
+  // Mark incoming messages as read. PostgreSQL generates the authoritative read_at timestamp.
+  const unreadIds = (data || []).filter(message => message.recipient_id === currentUser.id && !message.read_at).map(message => message.id);
+  if (unreadIds.length) {
+    const { error: readError } = await supabase.from("direct_messages")
+      .update({ read_at: new Date().toISOString() })
+      .in("id", unreadIds);
+    if (readError) console.warn("Không cập nhật được trạng thái đã xem:", readError.message);
+    else (data || []).forEach(message => { if (unreadIds.includes(message.id)) message.read_at = "server-recorded"; });
+  }
+  // The active conversation may have changed while the read request was in flight.
+  if (activeFriend?.id !== profile.id) return;
   (data || []).forEach(renderMessage);
   if (!data?.length) showEmpty(dmMessages, "Đây là cuộc trò chuyện mới. Hãy gửi lời chào đầu tiên!");
   dmStatus.textContent = "Tin nhắn được đồng bộ theo thời gian thực.";
@@ -283,7 +312,17 @@ async function openConversation(profile) {
       if ((message.sender_id === currentUser.id && message.recipient_id === profile.id) || (message.sender_id === profile.id && message.recipient_id === currentUser.id)) {
         const empty = dmMessages.querySelector(".empty-state"); if (empty) empty.remove();
         renderMessage(message);
+        if (message.recipient_id === currentUser.id && activeFriend?.id === message.sender_id) {
+          supabase.from("direct_messages").update({ read_at: new Date().toISOString() }).eq("id", message.id).is("read_at", null)
+            .then(({ error: readError }) => { if (readError) console.warn("Không cập nhật được trạng thái đã xem:", readError.message); });
+        }
       }
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "direct_messages", filter: `sender_id=eq.${currentUser.id}` }, payload => {
+      const message = payload.new;
+      if (!message?.id || !message.read_at) return;
+      const receipt = dmMessages.querySelector(`[data-receipt-for="${CSS.escape(message.id)}"]`);
+      if (receipt) receipt.textContent = "Đã xem";
     })
     .subscribe(status => {
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") dmStatus.textContent = "Kết nối realtime bị gián đoạn; bạn vẫn có thể thử gửi tin nhắn.";
@@ -451,10 +490,12 @@ dmForm?.addEventListener("submit", async event => {
     sender_id: currentUser.id,
     recipient_id: activeFriend.id,
     body
-  }).select("id, sender_id, recipient_id, body, created_at").single();
+  }).select("id, sender_id, recipient_id, body, created_at, read_at").single();
   send.disabled = false;
   if (error) {
-    dmStatus.textContent = `Gửi tin nhắn thất bại: ${error.message}`;
+    dmStatus.textContent = error.code === "42501"
+      ? "Không gửi được: người này đang ẩn hồ sơ, hoặc một trong hai bạn đã chặn bên kia."
+      : error.code === "P0001" ? error.message : `Gửi tin nhắn thất bại: ${error.message}`;
     console.error("Send direct message:", error);
     return;
   }

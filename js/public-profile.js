@@ -225,6 +225,8 @@ async function load() {
   $("publicZodiac").textContent = profile.zodiac ? `✦ ${profile.zodiac}` : "";
   const planet = PLANETS[profile.planet]; $("publicPlanet").textContent = planet ? `${planet.icon} Tinh cầu ${planet.name} · ${planet.desc}` : "";
   $("editOwnProfile").hidden = profile.id !== viewer?.id;
+  const messageLink = $("messageProfile");
+  if (messageLink) { messageLink.hidden = !viewer || profile.id === viewer.id; messageLink.href = `friends.html?with=${encodeURIComponent(profile.id)}`; }
   document.getElementById("profileSafety")?.remove();
   if (viewer && profile.id !== viewer.id) {
     const box = node("div", "profile-safety"); box.id = "profileSafety";

@@ -21,7 +21,7 @@ $('profileVisible').addEventListener('change', async () => {
   else say('privacyMessage', 'Đã cập nhật quyền hiển thị hồ sơ.');
 });
 $('emailForm').addEventListener('submit', async e => { e.preventDefault(); const { error } = await supabase.auth.updateUser({ email: $('newEmail').value.trim() }); say('emailMessage', error ? error.message : 'Đã gửi email xác nhận đến địa chỉ mới.', !!error); });
-$('passwordForm').addEventListener('submit', async e => { e.preventDefault(); const { error } = await supabase.auth.updateUser({ password: $('newPassword').value }); say('passwordMessage', error ? error.message : 'Đã cập nhật mật khẩu.', !!error); if (!error) $('passwordForm').reset(); });
+$('passwordForm').addEventListener('submit', async e => { e.preventDefault(); const pw = $('newPassword').value; if (pw.length < 10 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) { say('passwordMessage', 'Mật khẩu cần ít nhất 10 ký tự, gồm cả chữ và số.', true); return; } const { error } = await supabase.auth.updateUser({ password: pw }); say('passwordMessage', error ? error.message : 'Đã cập nhật mật khẩu.', !!error); if (!error) $('passwordForm').reset(); });
 async function loadBlocks() {
   const host = $('blockedList');
   const { data, error } = await supabase.rpc('my_blocks');
@@ -41,4 +41,20 @@ async function loadBlocks() {
     item.append(name, button); host.append(item);
   });
 }
+$('deleteForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!window.confirm('Xóa vĩnh viễn tài khoản Connect? Bạn không thể khôi phục sau khi xóa.')) return;
+  const button = $('deleteBtn'); button.disabled = true; say('deleteMessage', 'Đang xóa tài khoản…');
+  try {
+    const { data, error } = await supabase.functions.invoke('delete-account', { body: { password: $('deletePassword').value, confirm: $('deleteConfirm').value } });
+    if (error) {
+      let detail = ''; try { detail = (await error.context?.json())?.error || ''; } catch { /* bỏ qua */ }
+      throw new Error(detail || 'Chưa xóa được tài khoản. Hãy kiểm tra Edge Function delete-account đã được triển khai.');
+    }
+    if (!data?.ok) throw new Error(data?.error || 'Chưa xóa được tài khoản.');
+    await supabase.auth.signOut().catch(() => {});
+    localStorage.removeItem(`connect:prefs:${user.id}`);
+    location.href = 'index.html?account_deleted=1';
+  } catch (err) { button.disabled = false; say('deleteMessage', err.message, true); }
+});
 init().catch(error => { console.error(error); say('blockedMessage', 'Không thể tải cài đặt tài khoản.', true); });

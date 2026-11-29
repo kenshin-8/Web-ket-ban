@@ -62,6 +62,10 @@ function renderMember(member) {
         const actions = document.createElement("div"); actions.className = "member-actions";
         card.appendChild(actions);
         createSoulLikeButton(member.id, score, common, actions);
+        const dm = document.createElement("a");
+        dm.className = "member-profile-link member-message-link"; dm.href = `friends.html?with=${encodeURIComponent(member.id)}`;
+        dm.textContent = "💬 Nhắn tin"; dm.style.marginLeft = "10px";
+        actions.appendChild(dm);
     }
     return card;
 }

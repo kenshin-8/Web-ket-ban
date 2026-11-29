@@ -11,6 +11,26 @@ if (canvas) {
   const status = document.getElementById('planet3dStatus');
   const count = document.getElementById('planet3dCount');
   const radarText = document.getElementById('planet3dRadarText');
+  const quizLink = document.getElementById('planet3dQuizLink');
+  // Nút Soul Quiz: người đã đăng nhập nhưng chưa có hành tinh -> làm quiz; chưa đăng nhập -> đăng nhập trước.
+  function updateQuizCta(){
+    if(!quizLink)return;
+    if(me?.planet){quizLink.hidden=true;return;}
+    quizLink.hidden=false;
+    if(user){quizLink.href='quiz.html';quizLink.textContent='✦ Làm Soul Quiz ngay ↗';}
+    else{quizLink.href='login.html';quizLink.textContent='✦ Đăng nhập để làm Soul Quiz ↗';}
+  }
+  // Gợi ý lần đầu: chỉ hiện một lần, tự tắt sau khi người dùng chạm hành tinh hoặc sau 12 giây.
+  function showFirstHint(){
+    const el=document.getElementById('planet3dFirstHint');if(!el)return;
+    const KEY='connect_planet_hint_seen';
+    try{if(localStorage.getItem(KEY))return;}catch(e){}
+    const close=()=>{el.hidden=true;try{localStorage.setItem(KEY,'1');}catch(e){}};
+    el.hidden=false;
+    document.getElementById('planet3dFirstHintClose')?.addEventListener('click',close);
+    layer.addEventListener('click',close,{once:true});
+    setTimeout(close,12000);
+  }
   const card = document.getElementById('planet3dMemberCard');
   const cardAvatar = document.getElementById('planet3dCardAvatar');
   const cardName = document.getElementById('planet3dCardName');
@@ -27,6 +47,13 @@ if (canvas) {
   const searchInput=document.getElementById('planet3dSearch');
   const interestSelect=document.getElementById('planet3dInterestFilter');
   const filterCount=document.getElementById('planet3dFilterCount');
+  let profileOffset=0, hasMoreProfiles=false, loadingMoreProfiles=false;
+  const profilePageSize=60;
+  const loadMoreButton=document.createElement('button');
+  loadMoreButton.type='button';loadMoreButton.className='planet3d-utility-btn planet3d-load-more';
+  loadMoreButton.textContent='Tải thêm hồ sơ';loadMoreButton.hidden=true;
+  loadMoreButton.setAttribute('aria-label','Tải thêm hồ sơ công khai trên Tinh cầu');
+  filterCount?.parentElement?.appendChild(loadMoreButton);
   const rotateToggle=document.getElementById('planet3dRotateToggle');
   if(reduced&&rotateToggle){rotateToggle.textContent='▶ Tiếp tục xoay';rotateToggle.setAttribute('aria-pressed','false');}
   const palette=['#9d7bff','#51d9ff','#ff83d0','#ffc46b'];
@@ -44,47 +71,124 @@ if (canvas) {
   function resize(){const r=wrap.getBoundingClientRect();w=r.width;h=Math.max(320,Math.min(460,w*.62));dpr=Math.min(devicePixelRatio||1,2);canvas.width=w*dpr;canvas.height=h*dpr;canvas.style.height=h+'px';ctx.setTransform(dpr,0,0,dpr,0,0);}
   new ResizeObserver(resize).observe(wrap);resize();
   function project(p){let x=p.x*Math.cos(rotY)-p.z*Math.sin(rotY),z=p.x*Math.sin(rotY)+p.z*Math.cos(rotY),y=p.y*Math.cos(rotX)-z*Math.sin(rotX);z=p.y*Math.sin(rotX)+z*Math.cos(rotX);const R=Math.min(w*.37,h*.39)*zoom,k=R/(1.75-z*.38);return{x:w/2+x*k,y:h/2+y*k,z,R,k};}
-  function makeNodes(){layer.replaceChildren();points.forEach((p,i)=>{const node=document.createElement('button');node.type='button';node.className='planet3d-avatar-node';node.setAttribute('aria-label',`Xem hồ sơ ${p.profile.display_name||'thành viên Connect'}`);node.dataset.index=String(i);const img=document.createElement('img');img.alt='';img.src=svgUrl(avatarForProfile(p.profile));node.appendChild(img);const dot=document.createElement('i');dot.className='planet3d-presence-dot';dot.hidden=true;node.appendChild(dot);node.addEventListener('click',()=>selectMember(p));layer.appendChild(node);p.node=node;});}
+  // ===== Hành tinh bay quanh tinh cầu: mỗi thành viên hiện TÊN + HÀNH TINH (thay cho avatar) =====
+  const GLOBE_R=1.32,FOV_TAN=Math.tan(18*Math.PI/180); // trùng thông số camera trong planet-three.js
+  const RING_ROLL=[-.42,.3,-.18,.5,-.32,.14,-.5,.38],RING_COLOR={aurora:'#62f0d0',terra:'#6fe08f',nova:'#ffa14d',luna:'#c3cffa',unknown:'#a99be0'};
+  const PLANET_ORDER=['aurora','terra','nova','luna','unknown'],MAX_PER_RING=8,SVG_NS='http://www.w3.org/2000/svg';
+  let camZ=5.6,orbitTime=0,lastTick=performance.now(),orbiters=[],ringDefs=[],orbitSvg=null,ringEls=[],maskRect=null,maskCircle=null,meEntry=null;
+  const view={cy:1,sy:0,cx:1,sx:0},tmpPoint={x:0,y:0,z:0};
+  const planetInfo=profile=>{const key=PLANETS[profile?.planet]?profile.planet:'unknown';const info=PLANETS[key]||{name:'Chưa khám phá',icon:'✦',desc:'Chưa làm Soul Quiz.'};return{key,name:info.name,icon:info.icon,desc:info.desc};};
+  // Hành tinh chưa khám phá: mỗi thành viên một màu ổn định (theo ID) thay vì cùng một màu xám.
+  const TINT_COUNT=8;
+  const tintIndex=(profile,name)=>{const str=String(profile?.id||name||'x');let h=0;for(let i=0;i<str.length;i++)h=(h*31+str.charCodeAt(i))>>>0;return h%TINT_COUNT;};
+  function createOrbitNode(profile,isMe){
+    const info=planetInfo(profile),name=profile.display_name||(isMe?'Bạn':'Thành viên Connect');
+    const node=document.createElement('button');node.type='button';node.className=`planet3d-orbit-node planet-${info.key}${info.key==='unknown'?' tint-'+tintIndex(profile,name):''}${isMe?' is-me':''}`;
+    node.setAttribute('aria-label',isMe?`Hành tinh ${info.name} của bạn`:`Xem hồ sơ ${name} · hành tinh ${info.name}`);
+    const orb=document.createElement('span');orb.className='p3-orb';orb.setAttribute('aria-hidden','true');
+    const label=document.createElement('span');label.className='p3-label';
+    const strong=document.createElement('strong');strong.className='p3-name';strong.textContent=isMe?`${name} (Bạn)`:name;
+    const world=document.createElement('small');world.className='p3-world';world.textContent=`${info.icon} ${info.name}`;
+    label.append(strong,world);
+    const dot=document.createElement('i');dot.className='planet3d-presence-dot';dot.hidden=true;dot.title='Đang trực tuyến';
+    node.append(orb,label,dot);return node;
+  }
+  function makeNodes(){
+    layer.replaceChildren();
+    meEntry=(user&&me)?{profile:me,isMe:true,score:null,filtered:false}:null;
+    orbiters=[...(meEntry?[meEntry]:[]),...points];
+    orbiters.forEach(p=>{
+      const node=createOrbitNode(p.profile,Boolean(p.isMe));
+      node.addEventListener('click',()=>selectMember(p));
+      layer.appendChild(node);p.node=node;p.dot=node.querySelector('.planet3d-presence-dot');p.info=planetInfo(p.profile);
+    });
+    // Mỗi họ hành tinh có quỹ đạo riêng; họ đông người được tách thành nhiều vòng để không chen nhau.
+    const groups=new Map(PLANET_ORDER.map(key=>[key,[]]));
+    orbiters.forEach(p=>groups.get(p.info.key).push(p));
+    ringDefs=[];
+    groups.forEach((members,key)=>{
+      for(let start=0;start<members.length;start+=MAX_PER_RING){
+        const chunk=members.slice(start,start+MAX_PER_RING),r=ringDefs.length;
+        const tilt=(.34+.05*(r%3))*(r%2?-1:1),roll=RING_ROLL[r%RING_ROLL.length];
+        const ring={key,index:r,tilt,sinT:Math.sin(tilt),cosT:Math.cos(tilt),sinR:Math.sin(roll),cosR:Math.cos(roll),dir:r%3===2?-1:1,a:1.6,omega:0,members:chunk};
+        ringDefs.push(ring);
+        chunk.forEach((p,k)=>{p.ring=ring;p.phase=(k/chunk.length)*Math.PI*2+r*.9;});
+      }
+    });
+    buildOrbitSvg();
+  }
+  function buildOrbitSvg(){
+    orbitSvg?.remove();ringEls=[];
+    orbitSvg=document.createElementNS(SVG_NS,'svg');orbitSvg.classList.add('planet3d-orbit-lines');orbitSvg.setAttribute('aria-hidden','true');orbitSvg.setAttribute('preserveAspectRatio','none');
+    const defs=document.createElementNS(SVG_NS,'defs'),mask=document.createElementNS(SVG_NS,'mask');
+    mask.id='p3GlobeMask';mask.setAttribute('maskUnits','userSpaceOnUse');
+    maskRect=document.createElementNS(SVG_NS,'rect');maskRect.setAttribute('fill','#fff');maskRect.setAttribute('x','0');maskRect.setAttribute('y','0');
+    maskCircle=document.createElementNS(SVG_NS,'circle');maskCircle.setAttribute('fill','#000');
+    mask.append(maskRect,maskCircle);defs.appendChild(mask);
+    const back=document.createElementNS(SVG_NS,'g');back.setAttribute('mask','url(#p3GlobeMask)');
+    const front=document.createElementNS(SVG_NS,'g');
+    ringDefs.forEach(ring=>{
+      const color=RING_COLOR[ring.key]||RING_COLOR.unknown;
+      const b=document.createElementNS(SVG_NS,'path');b.setAttribute('class','p3-ring-back');b.setAttribute('stroke',color);
+      const f=document.createElementNS(SVG_NS,'path');f.setAttribute('class','p3-ring-front');f.setAttribute('stroke',color);
+      back.appendChild(b);front.appendChild(f);ringEls.push({back:b,front:f});
+    });
+    orbitSvg.append(defs,back,front);wrap.insertBefore(orbitSvg,connectionSvg);
+  }
+  // Xoay theo đúng quy ước của planet-three.js: Ry rồi Rx.
+  function orbitPoint(ring,theta,out){
+    const c=Math.cos(theta)*ring.a,n=Math.sin(theta)*ring.a;
+    let x=c,y=-n*ring.sinT,z=n*ring.cosT;
+    const x2=x*ring.cosR-y*ring.sinR,y2=x*ring.sinR+y*ring.cosR;x=x2;y=y2;
+    const x1=x*view.cy+z*view.sy,z1=-x*view.sy+z*view.cy;
+    out.x=x1;out.y=y*view.cx-z1*view.sx;out.z=y*view.sx+z1*view.cx;return out;
+  }
+  // Điểm P có bị chính tinh cầu che khỏi camera không (giao tia–cầu).
+  function hiddenByGlobe(P){
+    const dx=P.x,dy=P.y,dz=P.z-camZ,a=dx*dx+dy*dy+dz*dz,b=2*camZ*dz,c=camZ*camZ-GLOBE_R*GLOBE_R,disc=b*b-4*a*c;
+    if(disc<=0)return false;const t=(-b-Math.sqrt(disc))/(2*a);return t>0&&t<1;
+  }
+  function placeOrbiters(){
+    const now=performance.now(),dt=Math.min(.05,(now-lastTick)/1000);lastTick=now;
+    if(!reduced&&!document.hidden)orbitTime+=dt;
+    if(!wrap.classList.contains('has-webgl'))camZ=5.6/zoom;
+    view.cy=Math.cos(rotY);view.sy=Math.sin(rotY);view.cx=Math.cos(rotX);view.sx=Math.sin(rotX);
+    const f=(h/2)/FOV_TAN,fit=Math.min(1,camZ*FOV_TAN*(w/h)*.9/(1.72+Math.max(0,ringDefs.length-1)*.17));
+    ringDefs.forEach(ring=>{ring.a=Math.max(1.52,fit*(1.72+ring.index*.17));ring.omega=ring.dir*.62/Math.pow(ring.a,1.5);});
+    const silhouette=f*GLOBE_R/Math.sqrt(camZ*camZ-GLOBE_R*GLOBE_R);
+    orbitSvg.setAttribute('viewBox',`0 0 ${Math.max(1,w)} ${Math.max(1,h)}`);
+    maskRect.setAttribute('width',w);maskRect.setAttribute('height',h);
+    maskCircle.setAttribute('cx',w/2);maskCircle.setAttribute('cy',h/2);maskCircle.setAttribute('r',silhouette*.995);
+    // Vẽ quỹ đạo: nửa trước nằm trên tinh cầu, nửa sau bị tinh cầu che.
+    const STEPS=72;
+    ringDefs.forEach((ring,i)=>{
+      let df='',db='',last='',px=0,py=0;
+      for(let k=0;k<=STEPS;k++){
+        orbitPoint(ring,k/STEPS*Math.PI*2,tmpPoint);
+        const depth=camZ-tmpPoint.z,sx=w/2+tmpPoint.x*f/depth,sy=h/2-tmpPoint.y*f/depth,type=tmpPoint.z>=0?'f':'b';
+        if(k>0){const seg=type==='f'?'df':'db';const text=type!==last?`M${px.toFixed(1)} ${py.toFixed(1)}L${sx.toFixed(1)} ${sy.toFixed(1)}`:`L${sx.toFixed(1)} ${sy.toFixed(1)}`;if(type==='f')df+=text;else db+=text;last=type;}
+        px=sx;py=sy;
+      }
+      ringEls[i].front.setAttribute('d',df);ringEls[i].back.setAttribute('d',db);
+    });
+    const online=Date.now()-90000;
+    orbiters.forEach(p=>{
+      const node=p.node;if(!node||!p.ring)return;
+      node.hidden=Boolean(p.filtered);if(p.filtered)return;
+      orbitPoint(p.ring,p.phase+orbitTime*p.ring.omega,tmpPoint);
+      const depth=camZ-tmpPoint.z,sc=Math.max(.72,Math.min(1.45,camZ/depth));
+      p.sx=w/2+tmpPoint.x*f/depth;p.sy=h/2-tmpPoint.y*f/depth;p.occluded=hiddenByGlobe(tmpPoint);
+      const size=(p===selected?40:32)*sc*(p.isMe?1.12:1);
+      node.style.width=`${size}px`;node.style.height=`${size}px`;node.style.left=`${p.sx}px`;node.style.top=`${p.sy}px`;
+      node.style.zIndex=String(100+Math.round((tmpPoint.z+3)*40));node.style.setProperty('--ls',String(.88+.12*sc));
+      node.classList.toggle('is-occluded',p.occluded);node.classList.toggle('is-far',tmpPoint.z<-.35);node.classList.toggle('is-selected',p===selected);
+      if(p.dot){const seen=p.isMe?Boolean(user):(remotePlayers.get(p.profile.id)?.updatedAt||0)>online;p.dot.hidden=!seen;}
+    });
+  }
   const normalizeLongitude=value=>{const circle=Math.PI*2;return ((value+Math.PI)%circle+circle)%circle-Math.PI;};
   function updateWalkStatus(message){const el=document.getElementById('planetWalkStatus');if(el)el.textContent=message;}
   function findProfilePoint(userId){return points.find(point=>point.profile.id===userId)||null;}
-  function removeRemotePlayer(userId){const remote=remotePlayers.get(userId);if(remote?.node)remote.node.remove();remotePlayers.delete(userId);if(nearbyMemberId===userId){nearbyMemberId=null;hideProximityNotice();}}
-  function hideProximityNotice(){if(proximityNotice)proximityNotice.hidden=true;}
-  function ensureProximityNotice(){
-    if(proximityNotice)return proximityNotice;
-    proximityNotice=document.createElement('aside');proximityNotice.className='planet-proximity-notice glass-panel';proximityNotice.hidden=true;proximityNotice.setAttribute('aria-live','polite');
-    const copy=document.createElement('div');copy.className='planet-proximity-copy';
-    const title=document.createElement('strong');title.textContent='✦ Có thành viên ở gần bạn';
-    const detail=document.createElement('span');detail.className='planet-proximity-detail';detail.textContent='Một avatar vừa bước vào vùng lân cận.';
-    copy.append(title,detail);
-    const actions=document.createElement('div');actions.className='planet-proximity-actions';
-    const view=document.createElement('button');view.type='button';view.className='planet-proximity-view';view.textContent='Gặp gỡ';
-    view.addEventListener('click',()=>{const point=findProfilePoint(nearbyMemberId);if(point)selectMember(point);});
-    const dismiss=document.createElement('button');dismiss.type='button';dismiss.className='planet-proximity-dismiss';dismiss.textContent='Để sau';dismiss.addEventListener('click',hideProximityNotice);
-    actions.append(view,dismiss);proximityNotice.append(copy,actions);
-    const stage=wrap.closest('.planet3d-stage')||wrap.parentElement;stage.appendChild(proximityNotice);return proximityNotice;
-  }
-  function angularDistance(lat1,lon1,lat2,lon2){
-    const dLat=lat2-lat1,dLon=normalizeLongitude(lon2-lon1);
-    const a=Math.sin(dLat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;
-    return 2*Math.atan2(Math.sqrt(a),Math.sqrt(Math.max(0,1-a)));
-  }
-  function updateNearbyMember(){
-    if(!user)return;
-    const now=Date.now();if(now-proximityRefreshAt<450)return;proximityRefreshAt=now;
-    let nearest=null,nearestDistance=Infinity;
-    for(const [id,remote] of remotePlayers){
-      if(now-remote.updatedAt>90000||remote.profilePoint.filtered)continue;
-      const distance=angularDistance(playerLat,playerLon,remote.latitude,remote.longitude);
-      if(distance<nearestDistance){nearestDistance=distance;nearest={id,remote};}
-    }
-    const notice=ensureProximityNotice();
-    if(!nearest||nearestDistance>.24){nearbyMemberId=null;notice.hidden=true;return;}
-    nearbyMemberId=nearest.id;notice.hidden=false;
-    const name=nearest.remote.profilePoint.profile.display_name||'Thành viên Connect';
-    const distance=Math.max(1,Math.round(nearestDistance*180/Math.PI));
-    notice.querySelector('.planet-proximity-detail').textContent=`${name} đang ở gần bạn · cách khoảng ${distance}° trên bề mặt tinh cầu`;
-  }
+  function removeRemotePlayer(userId){remotePlayers.delete(userId);}
   async function sendPlanetFriendRequest(profile,button){
     if(!user||!profile?.id||profile.id===user.id)return;
     button.disabled=true;button.textContent='Đang gửi…';
@@ -103,32 +207,10 @@ if (canvas) {
   }
   function upsertRemotePlayer(row){
     if(!row?.user_id||row.user_id===user?.id)return;
-    const profilePoint=findProfilePoint(row.user_id);
-    if(!profilePoint)return;
     const updated=Date.parse(row.updated_at||'');
     if(!Number.isFinite(updated)||Date.now()-updated>90000){removeRemotePlayer(row.user_id);return;}
-    let remote=remotePlayers.get(row.user_id);
-    if(!remote){
-      const node=document.createElement('button');node.type='button';node.className='planet3d-player-node planet3d-remote-player-node';
-      node.setAttribute('aria-label',`Xem hồ sơ ${profilePoint.profile.display_name||'thành viên'}`);
-      const avatar=document.createElement('div');avatar.className='planet3d-player-avatar';
-      avatar.appendChild(createAvatarSvg(avatarForProfile(profilePoint.profile),`Avatar của ${profilePoint.profile.display_name||'thành viên'}`));
-      const label=document.createElement('strong');label.className='planet3d-player-label';label.textContent=profilePoint.profile.display_name||'Thành viên';
-      node.append(avatar,label);node.addEventListener('click',()=>selectMember(profilePoint));layer.appendChild(node);
-      remote={node,profilePoint};remotePlayers.set(row.user_id,remote);
-    }
-    remote.latitude=Number(row.latitude);remote.longitude=Number(row.longitude);remote.updatedAt=updated;
-    if(!Number.isFinite(remote.latitude)||!Number.isFinite(remote.longitude)){removeRemotePlayer(row.user_id);return;}
-  }
-  function renderRemotePlayers(){
-    const now=Date.now();
-    for(const [id,remote] of remotePlayers){
-      if(now-remote.updatedAt>90000){removeRemotePlayer(id);continue;}
-      const lat=remote.latitude,lon=remote.longitude;
-      const point=project({x:Math.cos(lat)*Math.sin(lon),y:Math.sin(lat),z:Math.cos(lat)*Math.cos(lon)});
-      const visible=point.z>-.48&&!remote.profilePoint.filtered;remote.node.hidden=!visible;
-      if(visible){const size=49*(.78+Math.max(0,point.z)*.22);remote.node.style.width=`${size}px`;remote.node.style.height=`${size}px`;remote.node.style.left=`${point.x}px`;remote.node.style.top=`${point.y}px`;remote.node.style.zIndex=String(180+Math.round((point.z+1)*20));}
-    }
+    // Vị trí không còn dùng để vẽ avatar; chỉ ghi nhận thời điểm hoạt động để hiện chấm "trực tuyến" trên hành tinh.
+    remotePlayers.set(row.user_id,{updatedAt:updated});
   }
   async function writePlanetPresence(){
     if(!user)return;
@@ -137,7 +219,7 @@ if (canvas) {
     try{
       const {error}=await supabase.from('planet_presence').upsert({user_id:user.id,latitude:playerLat,longitude:playerLon,updated_at:new Date().toISOString()},{onConflict:'user_id'});
       if(error){console.warn('Planet presence write:',error.message);updateWalkStatus('Chưa đồng bộ được vị trí · kiểm tra migration 016_planet_presence.sql');}
-      else updateWalkStatus(`Bạn đang hiện diện cùng ${remotePlayers.size} thành viên · WASD để di chuyển`);
+      else updateWalkStatus(`${remotePlayers.size+1} hành tinh đang trực tuyến · WASD / mũi tên để xoay góc nhìn`);
     }catch(error){console.warn('Planet presence unavailable:',error);updateWalkStatus('Không thể kết nối đồng bộ vị trí.');}
     finally{presenceWriteBusy=false;if(presenceWritePending){presenceWritePending=false;setTimeout(writePlanetPresence,80);}}
   }
@@ -149,7 +231,7 @@ if (canvas) {
   async function initPlanetPresence(){
     if(!user)return;
     const {data,error}=await supabase.from('planet_presence').select('user_id,latitude,longitude,updated_at');
-    if(error){console.warn('Planet presence load:',error.message);updateWalkStatus('Đang ở chế độ cá nhân · chạy migration 016_planet_presence.sql để thấy thành viên khác');}
+    if(error){console.warn('Planet presence load:',error.message);updateWalkStatus('Chưa thấy ai trực tuyến · chạy migration 016_planet_presence.sql để bật chấm trực tuyến');}
     else (data||[]).forEach(upsertRemotePlayer);
     planetChannel=supabase.channel('connect-planet-presence',{config:{broadcast:{self:false},presence:{key:user.id}}});
     planetChannel.on('postgres_changes',{event:'*',schema:'public',table:'planet_presence'},payload=>{
@@ -167,30 +249,16 @@ if (canvas) {
   }
   function setupPlayerAvatar(){
     const walkStatus=document.getElementById('planetWalkStatus');
-    if(!user){if(walkStatus)walkStatus.textContent='Đăng nhập để xuất hiện trên tinh cầu';return;}
-    if(!playerNode){
-      playerNode=document.createElement('div');playerNode.className='planet3d-player-node';playerNode.setAttribute('role','img');playerNode.setAttribute('aria-label','Avatar của bạn trên tinh cầu');
-      const avatar=document.createElement('div');avatar.className='planet3d-player-avatar';
-      avatar.appendChild(createAvatarSvg(avatarForProfile(me||{id:user.id,display_name:'Bạn'}),'Avatar của bạn'));
-      const tag=document.createElement('strong');tag.className='planet3d-player-label';tag.textContent=me?.display_name||'Bạn';
-      playerNode.append(avatar,tag);layer.appendChild(playerNode);
-    }
-    if(walkStatus)walkStatus.textContent='Avatar của bạn đã xuất hiện · WASD / phím mũi tên để di chuyển';
+    if(walkStatus)walkStatus.textContent=user?'Hành tinh của bạn đang bay quanh tinh cầu · WASD / mũi tên để xoay góc nhìn':'Đăng nhập để hành tinh của bạn xuất hiện · WASD / mũi tên để xoay góc nhìn';
   }
   function movePlayer(direction){
-    if(!user){const walkStatus=document.getElementById('planetWalkStatus');if(walkStatus)walkStatus.textContent='Hãy đăng nhập để di chuyển Avatar';return;}
-    const step=.105;
-    if(direction==='up')playerLat=Math.min(1.12,playerLat+step);
-    if(direction==='down')playerLat=Math.max(-1.12,playerLat-step);
-    if(direction==='left')playerLon=normalizeLongitude(playerLon-step);
-    if(direction==='right')playerLon=normalizeLongitude(playerLon+step);
-    if(playerNode)playerNode.classList.remove('is-moving');
-    if(playerNode){void playerNode.offsetWidth;playerNode.classList.add('is-moving');}
+    // WASD / mũi tên / nút trên điện thoại: xoay tinh cầu cùng các hành tinh quanh nó.
+    const step=.22,delta={up:[-step,0],down:[step,0],left:[0,-step],right:[0,step]}[direction];
+    if(!delta)return;
     autoRotate=false;
-    // Stop the WebGL globe too; otherwise it keeps rotating beneath the moving avatar.
     wrap.dispatchEvent(new CustomEvent('connect:planet-auto-rotate',{detail:{enabled:false}}));
     if(rotateToggle){rotateToggle.setAttribute('aria-pressed','false');rotateToggle.textContent='▶ Tiếp tục xoay';}
-    schedulePresenceWrite();
+    wrap.dispatchEvent(new CustomEvent('connect:planet-nudge',{detail:{dRotX:delta[0],dRotY:delta[1]}}));
   }
   function draw(){ctx.clearRect(0,0,w,h);const cx=w/2,cy=h/2,R=Math.min(w*.37,h*.39)*zoom;const glow=ctx.createRadialGradient(cx,cy,8,cx,cy,R*1.9);glow.addColorStop(0,'rgba(79,105,255,.25)');glow.addColorStop(1,'rgba(25,12,68,0)');ctx.fillStyle=glow;ctx.fillRect(0,0,w,h);
     stars.forEach((p,i)=>{const q=project(p);ctx.globalAlpha=.18+(i%5)*.09;ctx.fillStyle=i%7===0?'#6beaff':'#d9d0ff';ctx.beginPath();ctx.arc(q.x,q.y,(i%3)*.35+.45,0,Math.PI*2);ctx.fill();});ctx.globalAlpha=1;
@@ -219,20 +287,17 @@ if (canvas) {
     ctx.strokeStyle='rgba(130,222,255,.19)';ctx.lineWidth=1;for(let i=-2;i<=2;i++){ctx.beginPath();ctx.ellipse(cx,cy,R*Math.max(.12,Math.cos(i*.38)),R,i*.22,0,Math.PI*2);ctx.stroke();}for(let i=-2;i<=2;i++){ctx.beginPath();ctx.ellipse(cx,cy,R,R*Math.max(.12,Math.cos(i*.38)),0,0,Math.PI*2);ctx.stroke();}
     const land=ctx.createRadialGradient(cx-R*.2,cy-R*.15,0,cx,cy,R);land.addColorStop(0,'rgba(68,174,255,.18)');land.addColorStop(1,'rgba(38,73,190,0)');ctx.fillStyle=land;ctx.fillRect(cx-R,cy-R,R*2,R*2);ctx.restore();ctx.globalAlpha=1;
     ctx.strokeStyle='rgba(103,221,255,.9)';ctx.shadowBlur=22;ctx.shadowColor='#4abfff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);ctx.stroke();ctx.shadowBlur=0;
-    points.forEach(p=>{const q=project(p),node=p.node;if(!node)return;const visible=q.z>-.58&&!p.filtered;node.hidden=!visible;if(!visible)return;const size=(p===selected?58:44)*(0.72+Math.max(0,q.z)*.28);node.style.width=`${size}px`;node.style.height=`${size}px`;node.style.left=`${q.x}px`;node.style.top=`${q.y}px`;node.style.zIndex=String(Math.round((q.z+1)*100));node.style.opacity=String(.55+Math.max(0,q.z)*.45);node.classList.toggle('is-selected',p===selected);});
-    if(playerNode&&user){const playerPosition={x:Math.cos(playerLat)*Math.sin(playerLon),y:Math.sin(playerLat),z:Math.cos(playerLat)*Math.cos(playerLon)};const playerPoint=project(playerPosition);const playerVisible=playerPoint.z>-.48;playerNode.hidden=!playerVisible;if(playerVisible){const playerSize=56*(.78+Math.max(0,playerPoint.z)*.22);playerNode.style.width=`${playerSize}px`;playerNode.style.height=`${playerSize}px`;playerNode.style.left=`${playerPoint.x}px`;playerNode.style.top=`${playerPoint.y}px`;playerNode.style.zIndex=String(220+Math.round((playerPoint.z+1)*20));}}
-    renderRemotePlayers();
-    updateNearbyMember();
+    placeOrbiters();
     // Vẽ liên kết sở thích trên SVG độc lập để không bị lớp WebGL che mất.
     connectionSvg.setAttribute('viewBox',`0 0 ${Math.max(1,w)} ${Math.max(1,h)}`);
     connectionSvg.replaceChildren();
-    if(selected){
-      const origin=project(selected);
+    if(selected&&!selected.occluded&&!selected.filtered){
+      const origin={x:selected.sx,y:selected.sy};
       points.forEach(other=>{
-        if(other===selected||other.filtered||!other.node||other.node.hidden)return;
+        if(other===selected||other.filtered||other.occluded||other.sx==null)return;
         const common=sharedInterests(selected.profile.interests,other.profile.interests);
         if(!common.length)return;
-        const target=project(other);if(target.z<-.58)return;
+        const target={x:other.sx,y:other.sy};
         const glow=document.createElementNS('http://www.w3.org/2000/svg','line');
         glow.setAttribute('x1',origin.x);glow.setAttribute('y1',origin.y);glow.setAttribute('x2',target.x);glow.setAttribute('y2',target.y);
         glow.setAttribute('stroke','#42dfff');glow.setAttribute('stroke-width',String(3+Math.min(common.length,3)));glow.setAttribute('stroke-opacity','.13');glow.setAttribute('stroke-linecap','round');
@@ -296,19 +361,35 @@ if (canvas) {
     send.disabled=false;if(error){planetChatStatus.textContent=`Gửi tin nhắn thất bại: ${error.message}`;console.warn('Planet send message:',error);return;}
     appendPlanetMessage(data);planetChatInput.value='';planetChatInput.focus();
   }
-  async function selectMember(p){if(!p||p.filtered)return;selected=p;const profile=p.profile;card.hidden=false;cardAvatar.replaceChildren();cardAvatar.appendChild(createAvatarSvg(avatarForProfile(profile),`Avatar của ${profile.display_name||'thành viên'}`));cardName.textContent=profile.display_name||'Thành viên Connect';cardScore.textContent=p.score==null?'✦ Hoàn thành Soul Quiz để xem tương hợp':`✦ ${p.score}% tương hợp`;cardTags.replaceChildren();(profile.interests||[]).slice(0,4).forEach(tag=>{const el=document.createElement('span');el.textContent=tag;cardTags.appendChild(el);});cardActions.replaceChildren();if(planetDmChannel){supabase.removeChannel(planetDmChannel);planetDmChannel=null;}planetDmPeer=null;const chat=ensurePlanetChatPanel();chat.hidden=true;planetChatForm.hidden=false;if(user&&profile.id!==user.id){const common=sharedInterests(me?.interests,profile.interests);createSoulLikeButton(profile.id,p.score||0,common,cardActions);const friend=document.createElement('button');friend.type='button';friend.className='planet3d-friend-request';friend.textContent='＋ Kết bạn';friend.addEventListener('click',()=>sendPlanetFriendRequest(profile,friend));cardActions.appendChild(friend);const message=document.createElement('button');message.type='button';message.className='planet3d-message-button';message.textContent='✉ Nhắn tin';message.addEventListener('click',()=>openPlanetConversation(profile));cardActions.appendChild(message);const connect=document.createElement('a');connect.className='planet3d-connect-link';connect.href='match.html';connect.textContent='Soul Match ↗';cardActions.appendChild(connect);}else if(!user){const login=document.createElement('a');login.className='planet3d-connect-link';login.href='login.html';login.textContent='Đăng nhập để kết nối';cardActions.appendChild(login);}wrap.classList.add('has-selection');}
+  function setCardWorld(profile){
+    let el=card.querySelector('.planet3d-card-world');
+    if(!el){el=document.createElement('p');cardName.after(el);}
+    const info=planetInfo(profile);
+    el.className=`planet3d-card-world planet-${info.key}`;el.title=info.desc||'';el.replaceChildren();
+    const orb=document.createElement('span');orb.className='p3-orb p3-orb-inline';orb.setAttribute('aria-hidden','true');
+    const text=document.createElement('span');text.textContent=`Hành tinh ${info.name}`;
+    el.append(orb,text);
+  }
+  async function selectMember(p){if(!p||p.filtered)return;selected=p;const profile=p.profile;card.hidden=false;cardAvatar.replaceChildren();cardAvatar.appendChild(createAvatarSvg(avatarForProfile(profile),`Avatar của ${profile.display_name||'thành viên'}`));cardName.textContent=profile.display_name||'Thành viên Connect';setCardWorld(profile);cardScore.textContent=p.score==null?'✦ Hoàn thành Soul Quiz để xem tương hợp':`✦ ${p.score}% tương hợp`;cardTags.replaceChildren();(profile.interests||[]).slice(0,4).forEach(tag=>{const el=document.createElement('span');el.textContent=tag;cardTags.appendChild(el);});cardActions.replaceChildren();if(planetDmChannel){supabase.removeChannel(planetDmChannel);planetDmChannel=null;}planetDmPeer=null;const chat=ensurePlanetChatPanel();chat.hidden=true;planetChatForm.hidden=false;if(user&&profile.id!==user.id){const common=sharedInterests(me?.interests,profile.interests);createSoulLikeButton(profile.id,p.score||0,common,cardActions);const friend=document.createElement('button');friend.type='button';friend.className='planet3d-friend-request';friend.textContent='＋ Kết bạn';friend.addEventListener('click',()=>sendPlanetFriendRequest(profile,friend));cardActions.appendChild(friend);const message=document.createElement('button');message.type='button';message.className='planet3d-message-button';message.textContent='✉ Nhắn tin';message.addEventListener('click',()=>openPlanetConversation(profile));cardActions.appendChild(message);const connect=document.createElement('a');connect.className='planet3d-connect-link';connect.href='match.html';connect.textContent='Soul Match ↗';cardActions.appendChild(connect);}else if(!user){const login=document.createElement('a');login.className='planet3d-connect-link';login.href='login.html';login.textContent='Đăng nhập để kết nối';cardActions.appendChild(login);}wrap.classList.add('has-selection');}
   async function load(){status.textContent='Đang đồng bộ hồ sơ công khai…';const {data:auth,error:authError}=await supabase.auth.getUser();if(authError)console.warn('Auth status:',authError.message);user=auth?.user||null;if(user){const seed=Array.from(user.id).reduce((value,char)=>((value*31+char.charCodeAt(0))>>>0),7);playerLat=((seed%1200)/1000)-.6;playerLon=normalizeLongitude((((seed>>>8)%6283)/1000)-Math.PI);const {data:mine}=await supabase.from('profiles').select('id,display_name,planet,soul_scores,interests,zodiac,avatar_data').eq('id',user.id).maybeSingle();me=mine;if(me)initSoulConnections(user.id,me);}
-    let query=supabase.from('profiles').select('id,display_name,city,planet,soul_scores,interests,zodiac,avatar_data').eq('is_visible',true).limit(60);if(user)query=query.neq('id',user.id);const {data,error}=await query;if(error){console.error('Planet profiles:',error);status.textContent='Không thể tải hồ sơ công khai. Hãy kiểm tra chính sách RLS Supabase.';return;}const rows=data||[];points=rows.map((profile,i)=>({...randSphere(1)[0],profile,color:palette[i%palette.length],score:me?.planet&&profile.planet?compat(me,profile):null}));count.textContent=String(points.length);status.textContent=`${points.length} hồ sơ công khai trong vũ trụ Connect`;radarText.textContent=me?.planet?'Sẵn sàng quét các hồ sơ có độ tương hợp cao.':'Đăng nhập và hoàn thành Soul Quiz để cá nhân hóa Soul Match.';if(!points.length){status.textContent='Chưa có hồ sơ công khai khác để hiển thị.';radarText.textContent='Hãy hoàn thiện hồ sơ và bật Chia sẻ hồ sơ công khai trong trang Hồ sơ, hoặc mời bạn bè tham gia Connect.';}distribute();makeNodes();setupPlayerAvatar();populateInterests();applyFilters();if(user)await initPlanetPresence();}
+    let query=supabase.from('profiles').select('id,display_name,city,planet,soul_scores,interests,zodiac,avatar_data').eq('is_visible',true).order('display_name',{ascending:true}).order('id',{ascending:true}).range(0,profilePageSize-1);if(user)query=query.neq('id',user.id);const {data,error}=await query;if(error){console.error('Planet profiles:',error);status.textContent='Không thể tải hồ sơ công khai. Hãy kiểm tra chính sách RLS Supabase.';return;}const rows=data||[];profileOffset=rows.length;hasMoreProfiles=rows.length===profilePageSize;points=rows.map((profile,i)=>({...randSphere(1)[0],profile,color:palette[i%palette.length],score:me?.planet&&profile.planet?compat(me,profile):null}));count.textContent=String(points.length);status.textContent=`${points.length} hồ sơ công khai trong vũ trụ Connect`;radarText.textContent=me?.planet?'Sẵn sàng quét các hồ sơ có độ tương hợp cao.':'Đăng nhập và hoàn thành Soul Quiz để cá nhân hóa Soul Match.';updateQuizCta();if(!points.length){status.textContent='Chưa có hồ sơ công khai khác để hiển thị.';radarText.textContent='Hãy hoàn thiện hồ sơ và bật Chia sẻ hồ sơ công khai trong trang Hồ sơ, hoặc mời bạn bè tham gia Connect.';}distribute();makeNodes();setupPlayerAvatar();populateInterests();applyFilters();loadMoreButton.hidden=!hasMoreProfiles;if(user)await initPlanetPresence();}
   function distribute(){const vectors=randSphere(Math.max(points.length,1));points=points.map((p,i)=>({...p,...vectors[i]}));}
   function normalize(value){return String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('vi-VN').trim();}
   function applyFilters(){const q=normalize(searchTerm);let shown=0;points.forEach(p=>{const profile=p.profile;const haystack=normalize([profile.display_name,profile.city,...(profile.interests||[])].join(' '));const matchesText=!q||haystack.includes(q);const matchesInterest=!interestFilter||(profile.interests||[]).some(tag=>normalize(tag)===normalize(interestFilter));p.filtered=!(matchesText&&matchesInterest);if(!p.filtered)shown++;if(p.node)p.node.hidden=p.filtered;});if(selected?.filtered){selected=null;card.hidden=true;wrap.classList.remove('has-selection');}if(filterCount)filterCount.textContent=`Đang hiển thị ${shown}/${points.length} hồ sơ`;}
-  function populateInterests(){if(!interestSelect)return;const tags=[...new Set(points.flatMap(p=>p.profile.interests||[]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'vi'));tags.forEach(tag=>{const option=document.createElement('option');option.value=tag;option.textContent=tag;interestSelect.appendChild(option);});}
+  function populateInterests(){if(!interestSelect)return;const current=new Set([...interestSelect.options].map(option=>option.value));const tags=[...new Set(points.flatMap(p=>p.profile.interests||[]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'vi'));tags.forEach(tag=>{if(current.has(tag))return;const option=document.createElement('option');option.value=tag;option.textContent=tag;interestSelect.appendChild(option);});}
+  async function loadMoreProfiles(){if(!hasMoreProfiles||loadingMoreProfiles)return;loadingMoreProfiles=true;loadMoreButton.disabled=true;loadMoreButton.textContent='Đang tải…';try{let query=supabase.from('profiles').select('id,display_name,city,planet,soul_scores,interests,zodiac,avatar_data').eq('is_visible',true).order('display_name',{ascending:true}).order('id',{ascending:true}).range(profileOffset,profileOffset+profilePageSize-1);if(user)query=query.neq('id',user.id);const {data,error}=await query;if(error)throw error;const rows=data||[];profileOffset+=rows.length;hasMoreProfiles=rows.length===profilePageSize;const existing=new Set(points.map(point=>point.profile.id));const fresh=rows.filter(profile=>!existing.has(profile.id));points.push(...fresh.map(profile=>({...randSphere(1)[0],profile,color:palette[(points.length)%palette.length],score:me?.planet&&profile.planet?compat(me,profile):null})));distribute();makeNodes();populateInterests();applyFilters();count.textContent=String(points.length);status.textContent=`${points.length} hồ sơ công khai trong vũ trụ Connect`;loadMoreButton.hidden=!hasMoreProfiles;loadMoreButton.textContent='Tải thêm hồ sơ';}catch(error){console.error('Load more planet profiles:',error);status.textContent='Không thể tải thêm hồ sơ. Vui lòng thử lại.';loadMoreButton.textContent='Thử tải lại';}finally{loadingMoreProfiles=false;loadMoreButton.disabled=false;}}
+  loadMoreButton.addEventListener('click',loadMoreProfiles);
 
   wrap.addEventListener('connect:planet-transform', event => {
     if (!event.detail) return;
     rotY = Number(event.detail.rotationY) || 0;
     rotX = Number(event.detail.rotationX) || 0;
     zoom = Number(event.detail.zoom) || 1;
+    camZ = Number(event.detail.camZ) || 5.6 / zoom;
+  });
+  wrap.addEventListener('connect:planet-nudge', event => {
+    rotY += Number(event.detail?.dRotY) || 0;
+    rotX = Math.max(-1.15, Math.min(1.15, rotX + (Number(event.detail?.dRotX) || 0)));
   });
   wrap.addEventListener('connect:planet-auto-rotate', event => {
     autoRotate = Boolean(event.detail?.enabled);
@@ -340,5 +421,5 @@ if (canvas) {
   });
   document.querySelectorAll('[data-planet-scan]').forEach(btn=>btn.addEventListener('click',()=>{wrap.classList.remove('is-scanning');void wrap.offsetWidth;wrap.classList.add('is-scanning');const mode=btn.dataset.planetScan;radarText.textContent=mode==='audio'?'Đang tìm thành viên có thể cùng bạn trò chuyện…':'Đang quét các hồ sơ có độ tương hợp cao…';if(mode==='audio')status.textContent='Khám phá phòng Audio Chat của Connect.';else{const ranked=[...points].filter(p=>p.score!=null).sort((a,b)=>b.score-a.score);if(ranked[0])selectMember(ranked[0]);}clearTimeout(scanTimer);scanTimer=setTimeout(()=>{wrap.classList.remove('is-scanning');radarText.textContent=mode==='audio'?'Mở Audio Chat để tham gia phòng trò chuyện theo sở thích.':(points.length?`Đã quét ${points.length} hồ sơ. Chọn Avatar để xem chi tiết.`:'Chưa có hồ sơ để quét.');},2200);}));
   window.addEventListener('pagehide',()=>{clearInterval(presenceHeartbeat);clearTimeout(presenceWriteTimer);if(planetChannel)supabase.removeChannel(planetChannel);if(planetDmChannel)supabase.removeChannel(planetDmChannel);});
-  load().then(()=>{if(!document.hidden)draw();}).catch(error=>{console.error('Connect Planet init:',error);status.textContent='Có lỗi khi khởi tạo tinh cầu. Vui lòng tải lại trang.';});
+  load().then(()=>{if(!document.hidden)draw();showFirstHint();}).catch(error=>{console.error('Connect Planet init:',error);status.textContent='Có lỗi khi khởi tạo tinh cầu. Vui lòng tải lại trang.';});
 }

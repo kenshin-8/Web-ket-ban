@@ -1,11 +1,12 @@
 /* Connect — Nhắn tin và gọi thoại 1-1 cho cặp đã ghép đôi.
    - Tin nhắn dùng bảng direct_messages có sẵn (quyền gửi/đọc xử lý bởi RLS trong supabase/migrations/018_match_chat.sql).
    - Cuộc gọi: hàng `match_calls` (đổ chuông qua Realtime, chỉ hai người đọc được) + tín hiệu WebRTC
-     trao đổi qua kênh broadcast mang tên là mã cuộc gọi (uuid khó đoán, chỉ hai người biết).
-   - Chỉ gọi thoại một-một. Dùng STUN công cộng; mạng NAT đối xứng có thể cần máy chủ TURN. */
+     trao đổi qua kênh broadcast PRIVATE mang tên là mã cuộc gọi; chỉ người gọi/người nhận được cấp quyền (migration 022).
+   - Chỉ gọi thoại một-một. Dùng STUN/TURN cấu hình trong js/ice-config.js; kênh tín hiệu là kênh private có Realtime Authorization (migration 022). */
 import { supabase } from "./supabase.js";
+import { ICE_SERVERS as ICE } from "./ice-config.js";
+import { reportContent } from "./safety.js";
 
-const ICE = [{ urls: "stun:stun.l.google.com:19302" }];
 const RING_TIMEOUT_MS = 45000, SEND_COOLDOWN_MS = 800;
 let me = null, started = false, call = null, chatWith = null, lastSend = 0, ringCtx = null, ringTimer = null, dmChannel = null, callChannel = null;
 const names = new Map();
@@ -90,8 +91,18 @@ function appendMessage(m) {
   log.querySelector(".mc-empty")?.remove();
   const mine = m.sender_id === me;
   const row = el("div", `mc-msg${mine ? " me" : ""}`, null, log);
+  if (m.id) row.dataset.messageId = m.id;
   el("span", "mc-bubble", m.body, row);
   el("time", "mc-time", hhmm(m.created_at), row);
+  if (mine) {
+    const receipt = el("small", "mc-receipt", m.read_at ? "Đã xem" : "Đã gửi", row);
+    receipt.dataset.receipt = "true";
+  }
+  if (!mine && m.id) {
+    const rep = el("button", "mc-report", "Báo cáo", row); rep.type = "button";
+    rep.setAttribute("aria-label", "Báo cáo tin nhắn này");
+    rep.addEventListener("click", () => reportContent("direct_message", m.id, "Báo cáo tin nhắn này"));
+  }
   log.scrollTop = log.scrollHeight;
 }
 export async function openChat(person) {
@@ -100,11 +111,18 @@ export async function openChat(person) {
   $("mcChatName").textContent = chatWith.name; $("mcChat").hidden = false; $("mcNote").textContent = "";
   const log = $("mcLog"); log.replaceChildren(); el("p", "mc-empty", "Đang tải tin nhắn...", log);
   const f = `and(sender_id.eq.${me},recipient_id.eq.${person.id}),and(sender_id.eq.${person.id},recipient_id.eq.${me})`;
-  const { data, error } = await supabase.from("direct_messages").select("id,sender_id,body,created_at").or(f).order("created_at", { ascending: false }).limit(60);
+  const { data, error } = await supabase.from("direct_messages").select("id,sender_id,recipient_id,body,created_at,read_at").or(f).order("created_at", { ascending: false }).limit(60);
   if (chatWith?.id !== person.id) return;
   log.replaceChildren();
   if (error) { el("p", "mc-empty", "Không tải được tin nhắn. Hãy chạy supabase/migrations/018_match_chat.sql.", log); return; }
   if (!data.length) el("p", "mc-empty", "Hãy gửi lời chào đầu tiên 👋", log);
+  const unreadIds = data.filter(message => message.recipient_id === me && !message.read_at).map(message => message.id);
+  if (unreadIds.length) {
+    const readAt = new Date().toISOString();
+    const { error: receiptError } = await supabase.from("direct_messages").update({ read_at: readAt }).in("id", unreadIds);
+    if (receiptError) console.warn("Không cập nhật được trạng thái đã xem:", receiptError.message);
+    else data.forEach(message => { if (unreadIds.includes(message.id)) message.read_at = readAt; });
+  }
   [...data].reverse().forEach(appendMessage);
   $("mcInput").focus();
 }
@@ -114,18 +132,28 @@ async function sendMessage() {
   if (!body || !chatWith) return;
   const now = Date.now(); if (now - lastSend < SEND_COOLDOWN_MS) return; lastSend = now;
   input.disabled = true;
-  const { data, error } = await supabase.from("direct_messages").insert({ sender_id: me, recipient_id: chatWith.id, body }).select("id,sender_id,body,created_at").single();
+  const { data, error } = await supabase.from("direct_messages").insert({ sender_id: me, recipient_id: chatWith.id, body }).select("id,sender_id,recipient_id,body,created_at,read_at").single();
   input.disabled = false; input.focus();
-  if (error) { $("mcNote").textContent = "Chưa gửi được: có thể hai bạn không còn ghép đôi hoặc đã có người chặn."; return; }
+  if (error) { $("mcNote").textContent = error.code === "P0001" ? error.message : "Chưa gửi được: có thể đã có người chặn hoặc người này đang ẩn hồ sơ."; return; }
   $("mcNote").textContent = ""; input.value = ""; appendMessage(data);
 }
 function listenMessages() {
   dmChannel?.unsubscribe?.();
   dmChannel = supabase.channel(`match-dm-${me}`).on("postgres_changes", { event: "INSERT", schema: "public", table: "direct_messages", filter: `recipient_id=eq.${me}` }, async ({ new: m }) => {
     if (!m) return;
-    if (chatWith?.id === m.sender_id && !$("mcChat").hidden) return appendMessage(m);
+    if (chatWith?.id === m.sender_id && !$("mcChat").hidden) {
+      appendMessage(m);
+      supabase.from("direct_messages").update({ read_at: new Date().toISOString() }).eq("id", m.id).is("read_at", null)
+        .then(({ error }) => { if (error) console.warn("Không cập nhật được trạng thái đã xem:", error.message); });
+      return;
+    }
     const n = await nameOf(m.sender_id);
     toast(`💬 ${n}: ${String(m.body).slice(0, 60)}`, "Mở", () => openChat({ id: m.sender_id, name: n }));
+  }).on("postgres_changes", { event: "UPDATE", schema: "public", table: "direct_messages", filter: `sender_id=eq.${me}` }, ({ new: message }) => {
+    if (!message?.id || !message.read_at) return;
+    const row = document.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`);
+    const receipt = row?.querySelector('[data-receipt="true"]');
+    if (receipt) receipt.textContent = "Đã xem";
   }).subscribe();
 }
 
@@ -155,7 +183,7 @@ async function getMic() {
   return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
 }
 function joinSignal(id, onReady) {
-  callChannel = supabase.channel(`match-call-${id}`, { config: { broadcast: { self: false } } });
+  callChannel = supabase.channel(`match-call-${id}`, { config: { private: true, broadcast: { self: false } } });
   callChannel.on("broadcast", { event: "signal" }, ({ payload }) => handleSignal(payload));
   callChannel.subscribe(state => { if (state === "SUBSCRIBED") onReady?.(); });
 }

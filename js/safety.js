@@ -58,7 +58,7 @@ function askReason(title) {
     });
 }
 
-// type: moment | moment_comment | community_post | community_comment | profile | profile_post
+// type: moment | moment_comment | community_post | community_comment | profile | profile_post | direct_message
 export async function reportContent(type, id, label = "Báo cáo nội dung này") {
     const userId = await currentUserId();
     if (!userId) { notify("Hãy đăng nhập để báo cáo."); return false; }
