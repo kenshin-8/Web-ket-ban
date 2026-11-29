@@ -70,3 +70,7 @@ table.adm-table{width:100%;border-collapse:collapse;min-width:720px}
 @media(max-width:900px){.adm-shell{grid-template-columns:1fr}.adm-side{position:fixed;inset:0 auto 0 0;width:260px;z-index:40;transform:translateX(-100%);transition:transform .2s}.adm-side.is-open{transform:none}.adm-menu{display:inline-block}.adm-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.adm-stats{grid-template-columns:1fr}.adm-kv{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Liên kết "Bỏ qua đến nội dung chính" cho người dùng bàn phím/trình đọc màn hình */
+.skip-link { position: absolute; left: 12px; top: -64px; z-index: 10000; padding: 10px 16px; border-radius: 10px; background: #fff; color: #111; font-weight: 700; text-decoration: none; box-shadow: 0 4px 18px rgba(0,0,0,.35); transition: top .15s; }
+.skip-link:focus { top: 12px; outline: 3px solid #7c6cf0; }

@@ -217,6 +217,10 @@ test(
           'Đã gửi',
           { timeout: 15000 }
         );
+        await expect(a.locator('#friendSearchStatus')).toContainText(
+          'Đã gửi lời mời kết bạn',
+          { timeout: 5000 }
+        );
 
         console.log(
           '[E2E] Bot A đã gửi lời mời kết bạn.'

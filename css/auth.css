@@ -16,3 +16,34 @@ body { margin:0; font-family:'DM Sans',Arial,sans-serif; }
 .auth-footer { margin:23px 0 0 !important; text-align:center; font-size:13px; }
 .auth-footer a { color:#6257e8; font-weight:800; text-decoration:none; }
 @keyframes appear { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+
+
+/* Registration form enhancements */
+.auth-password-field { position:relative; display:flex; align-items:center; }
+.auth-password-field input { padding-right:72px; }
+.auth-card .auth-toggle-password {
+    position:absolute; right:7px; top:50%; transform:translateY(-50%);
+    margin:0; padding:7px 9px; border-radius:7px; background:transparent;
+    color:#6257e8; font-size:12px; line-height:1; cursor:pointer;
+}
+.auth-hint,.auth-field-message { display:block; margin-top:-3px; color:#9aa3b5; font-size:11px; line-height:1.5; }
+.auth-field-message.is-error,#registerMessage.is-error { color:#ff8d9b; }
+.auth-field-message.is-success,#registerMessage.is-success { color:#72dfb0; }
+.auth-strength { margin-top:1px; }
+.auth-strength-track { height:6px; overflow:hidden; border-radius:99px; background:rgba(150,160,190,.2); }
+.auth-strength-track span { display:block; width:0; height:100%; border-radius:inherit; transition:width .2s ease,background .2s ease; background:#e36b78; }
+.auth-strength-track span[data-level="medium"] { background:#e6b45f; }
+.auth-strength-track span[data-level="strong"] { background:#4bc99a; }
+.auth-strength p { margin:5px 0 0; color:#aeb8cc; font-size:11px; }
+.auth-password-rules { display:grid; grid-template-columns:1fr; gap:4px; margin:0; padding:0; list-style:none; }
+.auth-password-rules li { color:#aeb8cc; font-size:11px; }
+.auth-password-rules li::before { content:"○"; display:inline-block; width:18px; color:#aeb8cc; }
+.auth-password-rules li.is-valid { color:#72dfb0; }
+.auth-password-rules li.is-valid::before { content:"✓"; color:#72dfb0; }
+.auth-card input.is-invalid { border-color:#e36b78; }
+.auth-card input.is-valid { border-color:#4bc99a; }
+.auth-card #registerMessage { margin:4px 0; }
+.auth-verify { margin-top:10px; padding:14px; border:1px solid rgba(115,125,170,.35); border-radius:12px; background:rgba(70,80,130,.12); }
+.auth-verify strong { display:block; color:inherit; }
+.auth-verify p { margin:7px 0; color:inherit; font-size:12px; line-height:1.6; }
+.auth-card .auth-verify .auth-resend { width:100%; margin-top:5px; border-radius:9px; background:#6257e8; }

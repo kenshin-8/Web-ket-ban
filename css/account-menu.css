@@ -20,3 +20,10 @@
 .account-logout>span{font-size:15px}
 @keyframes accountMenuIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.account-trigger,.account-menu{transition:none;animation:none}}
+
+.danger-btn { background:#c0344f !important; color:#fff !important; border-color:#c0344f !important; }
+.danger-btn:disabled { opacity:.6; cursor:not-allowed; }
+
+/* Liên kết "Bỏ qua đến nội dung chính" cho người dùng bàn phím/trình đọc màn hình */
+.skip-link { position: absolute; left: 12px; top: -64px; z-index: 10000; padding: 10px 16px; border-radius: 10px; background: #fff; color: #111; font-weight: 700; text-decoration: none; box-shadow: 0 4px 18px rgba(0,0,0,.35); transition: top .15s; }
+.skip-link:focus { top: 12px; outline: 3px solid #7c6cf0; }

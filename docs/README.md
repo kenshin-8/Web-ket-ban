@@ -33,3 +33,5 @@ Nhật ký các đợt cập nhật và ghi chú kỹ thuật. Hướng dẫn c�
 - [Profile 2.0 & Social Identity](changelog/PROFILE_2_UPDATE.md)
 - [Connect – Social Interaction 2.0](changelog/SOCIAL_INTERACTION_2_UPDATE.md)
 - [Connect Social Universe – Planet Landing & Community Membership](changelog/UNIVERSE_UPDATE.md)
+
+- `changelog/CHANGELOG_HARDENING_2.md` — pháp lý, xóa tài khoản, Realtime private, CSP, SEO, CI.

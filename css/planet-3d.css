@@ -92,3 +92,8 @@
 .planet3d-chat-form button:disabled{opacity:.55;cursor:wait}
 .planet3d-chat-panel button:focus-visible,.planet3d-chat-form input:focus-visible{outline:2px solid #64e8ff;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.planet3d-chat-panel{scroll-behavior:auto}}
+
+/* Phân trang hồ sơ công khai: tránh tải hàng trăm avatar cùng lúc. */
+.planet3d-load-more { grid-column: 1 / -1; justify-self: center; min-height: 44px; margin-top: .35rem; }
+.planet3d-load-more[hidden] { display: none; }
+.planet3d-load-more:disabled { opacity: .65; cursor: wait; }

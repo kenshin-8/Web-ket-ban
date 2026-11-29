@@ -34,3 +34,10 @@
 .mc-toast { position:fixed; left:50%; transform:translateX(-50%); bottom:24px; z-index:440; display:flex; align-items:center; gap:10px; max-width:min(520px, calc(100vw - 24px)); padding:12px 16px; border-radius:14px; border:1px solid rgba(111,231,247,.55); background:rgba(12,18,48,.98); color:#fff; font-size:14px; box-shadow:0 14px 40px rgba(0,0,0,.45); }
 .mc-toast span { overflow-wrap:anywhere; }
 @media (max-width:600px) { .mc-chat { right:8px; left:8px; bottom:8px; width:auto; height:min(70vh, 520px); } .mc-call { left:8px; right:8px; width:auto; bottom:8px; } }
+
+.mc-report { padding:0; border:0; background:none; color:inherit; font-size:10px; text-decoration:underline; cursor:pointer; opacity:.55; }
+.mc-report:hover, .mc-report:focus-visible { opacity:1; }
+.mc-receipt { display:block; margin-top:2px; color:#a9d9ff; font-size:10px; text-align:right; }
+.mc-msg.me .mc-receipt { color:#a9e7ff; }
+.mc-receipt { display:block; margin-top:2px; color:#a9d9ff; font-size:10px; text-align:right; }
+.mc-msg.me .mc-receipt { color:#a9e7ff; }
