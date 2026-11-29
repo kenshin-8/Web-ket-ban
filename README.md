@@ -12,7 +12,8 @@ Connect/
 ├─ js/                       mã chạy trên trình duyệt
 ├─ images/
 ├─ supabase/
-│  ├─ migrations/            001_ … 019_  — chạy theo thứ tự số
+│  ├─ migrations/            001_ … 026_  — chạy theo thứ tự số
+│  ├─ functions/delete-account/  Edge Function xóa tài khoản
 │  ├─ optional/              migration tùy chọn
 │  └─ archive/               bản cũ, chỉ để tham khảo
 ├─ docs/
@@ -56,10 +57,18 @@ Connect/
 | 18 | `supabase/migrations/018_match_chat.sql` | Nhắn tin và gọi thoại 1-1 cho cặp ghép đôi; cần `013_block_visibility_fix.sql` và `009_notification_presence.sql` |
 | 19 | `supabase/migrations/019_voice_room_capacity.sql` | Giới hạn tối đa 4 tài khoản trong phòng thoại ở PostgreSQL; tự giải phóng chỗ khi tab mất kết nối |
 | 20 | `supabase/migrations/020_admin_dashboard.sql` | Admin Dashboard: quản lý người dùng, khóa/mở khóa, phân quyền owner/admin, thống kê, nhật ký; cần `012_admin_moderation.sql` và `007_profile_social_identity.sql` |
+| 21 | `supabase/migrations/021_tarot_readings.sql` | Lưu lượt trải bài Tarot của người dùng |
+| 22 | `supabase/migrations/022_security_hardening_2.sql` | Realtime Authorization cho phòng thoại/cuộc gọi 1-1 (kênh private), giới hạn form liên hệ theo email, báo cáo tin nhắn riêng, hàm dọn Storage cho xóa tài khoản; cần `018` và `019` |
+| 23 | `supabase/migrations/023_open_direct_messages.sql` | Cho phép nhắn tin giữa hai thành viên **không cần kết bạn** (người nhận phải để hồ sơ hiển thị, hoặc đã nhắn lại; không bên nào chặn), kèm chống spam: 20 tin/phút, 15 người lạ mới/24 giờ. Gọi thoại vẫn chỉ cho bạn bè/ghép đôi; cần `018` và `022` |
+| 24 | `supabase/migrations/024_soul_likes.sql` | Lượt thích Soul Match và đồng bộ Realtime; cần schema nền tảng |
+| 25 | `supabase/migrations/025_direct_message_read_receipts.sql` | Trạng thái đã xem cho tin nhắn riêng; chỉ người nhận được cập nhật cột `read_at` |
+| 26 | `supabase/migrations/026_read_receipt_immutability.sql` | Cố định trạng thái đã xem theo một chiều; timestamp do PostgreSQL tạo, không thể đặt lại hoặc giả mạo từ client |
 
-**Tùy chọn (chạy sau cùng, khi đã bật "Confirm email" ở mục 4a):** `supabase/optional/email_verification.sql` — chặn tài khoản chưa xác minh email ghi dữ liệu ở phía máy chủ.
+**Tùy chọn (chạy sau cùng):**
+- `supabase/optional/email_verification.sql` — khi đã bật "Confirm email" ở mục 4a: chặn tài khoản chưa xác minh email ghi dữ liệu ở phía máy chủ.
+- `supabase/optional/admin_mfa.sql` — bắt buộc MFA (aal2) cho quản trị viên. **Đọc cảnh báo đầu tệp trước khi chạy**: admin chưa đăng ký MFA sẽ bị khóa khỏi trang quản trị.
 
-**Đã đổi tên (không cần chạy lại):** các tệp SQL được đánh số theo thứ tự chạy và gom vào `supabase/migrations/`. Nếu bạn đã chạy các tệp này trước đó, cơ sở dữ liệu không thay đổi gì, chỉ đổi tên tệp. `supabase/archive/20261117_soul_likes.sql` là bản cũ đã nằm sẵn trong `001_schema.sql`, giữ lại để tham khảo.
+**Đã đổi tên (không cần chạy lại):** các tệp SQL được đánh số theo thứ tự chạy và gom vào `supabase/migrations/`. Nếu bạn đã chạy các tệp này trước đó, cơ sở dữ liệu không thay đổi gì, chỉ đổi tên tệp. `supabase/archive/20261117_soul_likes.sql` là bản trùng byte với migration 024, được lưu ngoài thư mục chạy migration để tránh chạy lặp.
 
 **Lưu ý:** `013_block_visibility_fix.sql`, `014_voice_avatar_repair.sql`, `015_voice_avatar_repair_v2.sql`, `016_planet_presence.sql` và `019_voice_room_capacity.sql` là các migration bổ sung trong các bản cập nhật gần đây. Nếu đã cài Connect trước đây, không cần xóa dữ liệu hoặc tạo lại dự án; chạy các migration này sau khi đã chạy các migration nền tảng còn thiếu.
 
@@ -135,9 +144,23 @@ Chạy `supabase/migrations/018_match_chat.sql` (mục 18 ở bảng trên).
 
 - Hai người **Soul Like lẫn nhau** (hoặc đã là bạn bè) và không bên nào chặn bên kia thì thấy hai nút **💬 Nhắn tin** và **📞 Gọi thoại** trên thẻ ở trang Soul Match. Hộp thoại "Soul Connection" cũng có nút **💬 Nhắn tin ngay**.
 - Tin nhắn dùng bảng `direct_messages` hiện có. Quyền đọc/gửi do RLS kiểm soát qua hàm `can_direct_message`. Nếu một bên bỏ thích và hai người không phải bạn bè, khung chat không còn xem được tin cũ.
-- Cuộc gọi thoại: người nhận nghe chuông ở **mọi trang** khi đang đăng nhập. Hàng cuộc gọi chỉ hai người đọc được; tín hiệu WebRTC đi qua kênh Realtime mang tên là mã cuộc gọi (uuid). Mỗi người chỉ có một cuộc gọi tại một thời điểm, gọi liên tiếp bị giới hạn 8 giây.
-- Chỉ dùng STUN công cộng. Hai máy sau NAT đối xứng (một số mạng di động hoặc văn phòng) có thể không kết nối được và cần máy chủ TURN, cấu hình ở hằng `ICE` đầu `js/match-chat.js`.
+- Cuộc gọi thoại: người nhận nghe chuông ở **mọi trang** khi đang đăng nhập. Hàng cuộc gọi chỉ hai người đọc được; tín hiệu WebRTC đi qua kênh Realtime **private** mang tên là mã cuộc gọi (uuid), chỉ người gọi/người nhận được cấp quyền (migration 022). Mỗi người chỉ có một cuộc gọi tại một thời điểm, gọi liên tiếp bị giới hạn 8 giây.
+- Mặc định chỉ có STUN công cộng. Hai máy sau NAT đối xứng (một số mạng di động hoặc văn phòng) có thể không kết nối được và cần máy chủ TURN, cấu hình trong `js/ice-config.js` (dùng chung với phòng thoại nhóm).
 - Chưa có gọi video/mặt nạ avatar và chưa có lịch sử cuộc gọi.
+
+## 4d. Triển khai thật: pháp lý, xóa tài khoản, Realtime, TURN, CSP, SEO
+
+**Việc chủ dự án phải làm trước khi mở cho người dùng:**
+
+1. **Trang pháp lý:** `terms.html`, `privacy.html`, `community-rules.html` là *bản khung* mô tả đúng cách mã hiện hoạt động. Điền các mục `[ ... ]` (đơn vị vận hành, email liên hệ, thời gian lưu trữ, độ tuổi tối thiểu, luật áp dụng), nhờ luật sư rà soát rồi xóa khung cảnh báo vàng. Ô đồng ý ở `register.html` đang ghi "từ đủ 18 tuổi"; đổi nếu bạn chọn độ tuổi khác (cả trong `terms.html`/`privacy.html`). Thời điểm đồng ý được lưu trong `user_metadata.accepted_terms_at`.
+2. **Xóa tài khoản:** `supabase functions deploy delete-account` (xem `supabase/functions/delete-account/README.md`). Trang cài đặt gọi hàm này sau khi người dùng nhập lại mật khẩu và gõ `XOA TAI KHOAN`. Quản trị viên không tự xóa được.
+3. **Realtime Authorization:** sau `022`, phòng thoại (`voice-room-<uuid>`) và cuộc gọi 1-1 (`match-call-<uuid>`) dùng kênh `private`. Muốn *chặn hẳn* việc vào các kênh này bằng kênh public cùng tên, tắt "Allow public access" ở Dashboard → Realtime → Settings. **Chỉ tắt sau khi mọi kênh broadcast/presence còn lại cũng chuyển sang private** (hiện còn `connect-planet-presence` và các kênh `postgres_changes`); nếu tắt sớm, các tính năng đó sẽ ngừng hoạt động. Hãy thử trên staging.
+4. **TURN:** điền máy chủ vào `js/ice-config.js` (ưu tiên thông tin đăng nhập tạm thời). Dùng chung cho phòng thoại nhóm và gọi 1-1.
+5. **Tên miền & SEO:** `npm run set-site-url -- https://ten-mien-cua-ban.com` thay `YOUR-DOMAIN` trong thẻ Open Graph/canonical, `sitemap.xml`, `robots.txt`.
+6. **CSP:** mỗi trang có `<meta http-equiv="Content-Security-Policy">` (chỉ cho script từ `'self'`, jsDelivr, YouTube; kết nối tới `*.supabase.co`). Thẻ meta **không** hỗ trợ `frame-ancestors`/`X-Frame-Options`: hãy đặt thêm các header đó (và `Strict-Transport-Security`) ở máy chủ/CDN. Nếu thêm CDN hoặc dịch vụ mới, cập nhật CSP, nếu không trình duyệt sẽ chặn. Thư viện CDN đã ghim phiên bản; chưa dùng SRI (nạp qua `import` ES module không hỗ trợ SRI) — muốn chặt hơn hãy tự host `supabase-js` và `three` trong `js/vendor/`.
+7. **Mật khẩu:** tối thiểu 10 ký tự, gồm chữ và số. Hãy bật *Leaked password protection* và đặt độ dài tối thiểu tương ứng trong Dashboard → Authentication → Policies.
+8. **Build tùy chọn:** `npm install && npm run build` minify CSS/JS vào `dist/` (không gộp, không đổi hành vi). Chạy `npm test` trước khi triển khai `dist/`.
+9. **CI:** `.github/workflows/ci.yml` chạy kiểm tra tĩnh (`npm run check`) và smoke test Playwright mỗi lần push.
 
 ## 5. Kiểm thử các tính năng chính
 
@@ -148,6 +171,8 @@ Chạy `supabase/migrations/018_match_chat.sql` (mục 18 ở bảng trên).
 - **Bạn bè / DM:** gửi, chấp nhận, từ chối lời mời; nhắn tin giữa hai tài khoản đã kết bạn.
 - **Hồ sơ:** cập nhật thông tin, ảnh bìa, bài đăng; mở hồ sơ công khai bằng tài khoản khác.
 - **An toàn:** báo cáo nội dung, chặn/bỏ chặn hai tài khoản và xác nhận hai bên không xem được hồ sơ, bài đăng, bình luận hoặc tin nhắn của nhau.
+- **Báo cáo tin nhắn:** ở `friends.html`, người nhận bấm *Báo cáo* dưới tin nhắn; nội dung được chụp vào hàng đợi báo cáo của admin (chỉ người nhận mới báo cáo được).
+- **Xóa tài khoản:** dùng tài khoản thử nghiệm, nhập mật khẩu + `XOA TAI KHOAN`, kiểm tra tài khoản và tệp Storage đã bị xóa.
 - **Quản trị:** đăng nhập bằng tài khoản đã thêm vào `public.admins`, mở `admin.html`, kiểm tra hàng đợi báo cáo, tìm tài khoản, khóa/mở khóa (đăng nhập bằng tài khoản bị khóa phải bị từ chối), phân quyền và đối chiếu nhật ký hoạt động.
 
 ## 6. Xử lý lỗi thường gặp
@@ -169,7 +194,7 @@ Nếu vẫn lỗi, mở DevTools bằng `F12`, xem tab **Console** và **Network
 - Dùng tài khoản và dữ liệu giả cho môi trường thử nghiệm.
 - Các migration SQL chỉ được áp dụng khi bạn chạy chúng trong Supabase. Việc kiểm tra mã nguồn cục bộ không thay thế kiểm thử thực tế trên dự án Supabase của bạn.
 
-## 5. Lưu ý khi dùng phòng thoại và Avatar
+## 7b. Lưu ý khi dùng phòng thoại và Avatar
 
 - Phòng thoại cần chạy website qua HTTPS hoặc `localhost` để trình duyệt cấp quyền micro. Nếu chưa cấp quyền, bản sửa vẫn cho vào phòng ở chế độ nghe và chat; nhấn **Bật micro** sau khi cấp quyền.
 - Avatar được lưu trong `public.profiles.avatar_data`. Nếu lưu thất bại, mở Console (F12) để xem lỗi Supabase và kiểm tra đã chạy `015_voice_avatar_repair_v2.sql` và xem thông báo cụ thể trên trang. Nếu yêu cầu lưu kéo dài, phiên bản mới sẽ tự báo timeout thay vì giữ nút ở trạng thái đang lưu mãi.
@@ -261,3 +286,26 @@ npm run test:interactions
 Mỗi lần chạy đầy đủ luồng kết bạn cần một cặp tài khoản mới, vì test xác nhận trạng thái ban đầu chưa kết bạn. Không tự động xóa tài khoản, lời mời, tin nhắn hoặc bài thử nghiệm để tránh xóa nhầm dữ liệu. Hãy quản lý các tài khoản có tiền tố `connect-e2e-` trong Supabase sau khi kiểm tra.
 
 Test này cần các migration chức năng hiện có đã được áp dụng trong Supabase, tối thiểu `001_schema.sql`, `003_friend_system.sql` và `009_notification_presence.sql`. Test không tự chạy migration và không thay đổi schema.
+
+## Ghi chú nâng cấp Connect (bản 4 → bản nâng cấp)
+
+- Luồng gửi lời mời kết bạn giữ lại thông báo thành công sau khi tải lại danh sách và trạng thái quan hệ.
+- Tinh cầu tải hồ sơ công khai theo từng trang 60 thành viên; dùng nút **Tải thêm hồ sơ** để xem tiếp, tránh tải hàng loạt ngay từ đầu.
+- `complete-bot-profiles.mjs` hoàn thiện hồ sơ công khai và thêm bot vào sáu cộng đồng (`tech`, `art`, `music`, `nature`, `books`, `sport`). Script vẫn yêu cầu đúng 20 tài khoản bot được đánh dấu `test_account` và dùng service-role key ở môi trường máy chủ riêng.
+- Migration Soul Likes được chuẩn hóa thành `supabase/migrations/024_soul_likes.sql` và có thể chạy lại an toàn nhờ `IF NOT EXISTS`/`DROP POLICY IF EXISTS`.
+
+### Triển khai cập nhật
+
+1. Sao lưu cơ sở dữ liệu Supabase trước khi triển khai.
+2. Chạy migration `024_soul_likes.sql` trong Supabase SQL Editor nếu chưa có bảng `soul_likes`.
+3. Chạy migration `025_direct_message_read_receipts.sql` để bật trạng thái đã xem cho chat riêng.
+4. Chạy migration `026_read_receipt_immutability.sql` để máy chủ tự tạo timestamp và khóa trạng thái đã xem theo một chiều.
+4. Cài dependencies bằng `npm ci`, sau đó chạy `npm run check` và `npm test`.
+5. Nếu muốn hoàn thiện lại 20 bot, chạy script trong môi trường bảo mật có `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY`; script sẽ ghi công khai hồ sơ và thêm bot vào đủ sáu cộng đồng.
+6. Triển khai các tệp website. Chạy `npm run set-site-url -- https://ten-mien-that-cua-ban` khi đã có domain chính thức.
+
+Không đưa `SUPABASE_SERVICE_ROLE_KEY` vào frontend, file `.env` công khai hoặc repository.
+
+## Connect 2.2
+
+Xem `docs/CONNECT_2.2_CHAT_MOBILE.md` để biết thay đổi trạng thái đã xem cho chat riêng và quy trình kiểm thử hai tài khoản trên staging.

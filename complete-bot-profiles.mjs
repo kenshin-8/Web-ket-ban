@@ -18,6 +18,8 @@ const zodiacSigns = [
   "Nhân Mã", "Ma Kết", "Bảo Bình", "Song Ngư"
 ];
 
+const COMMUNITY_IDS = ["tech", "art", "music", "nature", "books", "sport"];
+
 const defaultInterests = [
   ["sách", "âm nhạc", "du lịch"],
   ["công nghệ", "nhiếp ảnh", "cà phê"],
@@ -119,8 +121,19 @@ async function main() {
 
       if (saveError) throw saveError;
 
+      // Đưa bot vào đủ sáu cộng đồng để hồ sơ công khai cũng xuất hiện
+      // trong danh sách thành viên của từng hành tinh.
+      const memberships = COMMUNITY_IDS.map(community_id => ({
+        community_id,
+        user_id: user.id
+      }));
+      const { error: membershipError } = await supabase
+        .from("community_members")
+        .upsert(memberships, { onConflict: "community_id,user_id", ignoreDuplicates: true });
+      if (membershipError) throw membershipError;
+
       success++;
-      console.log(`OK ${success}/20: ${name} — Công khai`);
+      console.log(`OK ${success}/20: ${name} — Công khai · ${COMMUNITY_IDS.length} cộng đồng`);
     } catch (error) {
       errors.push(`${user.email}: ${error.message}`);
       console.error(`Lỗi ${user.email}:`, error.message);

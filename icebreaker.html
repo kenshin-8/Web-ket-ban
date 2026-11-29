@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://www.youtube.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#0b1020"><link rel="manifest" href="manifest.webmanifest">
 <meta name="description" content="Trò chơi nhỏ và câu hỏi mở đầu trò chuyện trên Connect.">
 <link rel="icon" type="image/png" href="images/favicon.png"><title>Mini-games | Connect</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,14 +18,15 @@
     <link rel="stylesheet" href="css/zodiac-universe.css">
     <link rel="stylesheet" href="css/cosmic-color-restore.css">
     <link rel="stylesheet" href="css/cosmic-final.css">
+    <link rel="stylesheet" href="css/mobile-ux.css">
 </head>
-<body class="zodiac-page zodiac-page-games" data-zodiac-mark="♐">
+<body class="zodiac-page zodiac-page-games" data-zodiac-mark="♐"><a class="skip-link" href="#main">Bỏ qua đến nội dung chính</a>
 <header class="site-header"><nav class="navbar" aria-label="Điều hướng chính">
 <a href="index.html" class="logo">Connect<span>.</span></a>
 <button class="menu-btn" id="menuBtn" type="button" aria-label="Mở menu điều hướng" aria-controls="navLinks" aria-expanded="false">☰</button>
 <div class="nav-links" id="navLinks"><a href="index.html">Trang chủ</a><a href="discover.html">Khám phá</a><a href="friends.html">Bạn bè</a><a href="profile.html">Hồ sơ</a><a href="match.html">Soul Match</a><a href="square.html">Quảng trường</a><a href="voice.html">Phòng thoại</a><a href="avatar.html">Tạo Avatar</a><a href="icebreaker.html" aria-current="page">Mini-games</a><a href="quiz.html">Trắc nghiệm</a></div><div class="nav-actions"><button id="themeToggle" class="theme-btn" type="button" aria-label="Đổi giao diện">🌙</button><div id="authArea" class="auth-area"></div></div>
 </nav></header>
-<main class="games-wrap">
+<main id="main" class="games-wrap">
 <section class="games-heading"><span class="eyebrow">CONNECT · ICE-BREAKER</span><h1>Một trò chơi nhỏ, một câu chuyện mới.</h1>
 <p>Chọn hoạt động vui để bắt đầu cuộc trò chuyện. Không cần chia sẻ thông tin riêng tư.</p></section>
 <div class="games-grid">
@@ -57,7 +58,7 @@
 </div>
 <p class="games-note">Hãy tôn trọng lượt chia sẻ của mọi người. Không ép ai trả lời câu hỏi hoặc tiết lộ thông tin cá nhân.</p>
 </main>
-<footer class="site-footer"><p>© 2026 Connect. Kết nối từ những sở thích chung.</p></footer>
+<footer class="site-footer"><p>© 2026 Connect. Kết nối từ những sở thích chung.</p><div class="footer-links"><a href="terms.html">Điều khoản</a><a href="privacy.html">Quyền riêng tư</a><a href="community-rules.html">Quy tắc cộng đồng</a></div></footer>
 <script src="js/script.js"></script>
 <script src="js/nav-compact.js"></script><script src="js/theme.js"></script><script type="module" src="js/session.js"></script><script src="js/games.js"></script><script type="module" src="js/tarot.js"></script>
   <script type="module" src="js/presence.js"></script>
